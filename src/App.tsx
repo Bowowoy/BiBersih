@@ -53,6 +53,7 @@ import {
   type NeuralProgressInfo,
 } from './lib/neuralCutout';
 import {
+  isNativeAppShell,
   sanitizeDownloadFilename,
   shareImageBlob,
   triggerBlobDownload,
@@ -71,6 +72,9 @@ import { HistoryView } from './components/HistoryView';
 import { InstallGuideView } from './components/InstallGuideView';
 import { PrivacyView } from './components/PrivacyView';
 import { AdBanner } from './components/AdBanner';
+
+const WATERMARK_API_BASE_URL =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
 
 function drawStrokeOnMask(
   mask: Int8Array | Uint8Array,
@@ -369,7 +373,11 @@ export default function App() {
         const notes: string[] = [];
 
         if (wantsWm && useAiWatermark) {
-          if (!isOnline) {
+          if (isNativeAppShell() && !WATERMARK_API_BASE_URL) {
+            notes.push(
+              'Deteksi watermark otomatis belum dikonfigurasi untuk aplikasi Android. Gunakan Kuas Hapus Watermark atau hubungkan server API.'
+            );
+          } else if (!isOnline) {
             notes.push(
               'Perangkat sedang offline. Gunakan Kuas Hapus Watermark untuk menandai area secara manual.'
             );
@@ -377,7 +385,7 @@ export default function App() {
             setStage('analyzing');
             setProgressInfo({ label: 'Mendeteksi posisi watermark...', percent: null });
             const wmPayload = await createAiPayloadImage(source.dataUrl, 512, 0.78);
-            const wmResp = await fetch('/api/images/detect-watermarks', {
+            const wmResp = await fetch(`${WATERMARK_API_BASE_URL}/api/images/detect-watermarks`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(wmPayload),
@@ -565,76 +573,85 @@ export default function App() {
       const w = source.width;
       const h = source.height;
       const total = w * h;
+      let operationSeq: number | null = null;
 
-      if (tool === 'erase_bg' || tool === 'restore_fg') {
-        const seq = ++refineSeqRef.current;
-        pushUndoSnapshot();
-        if (!manualBgMaskRef.current || manualBgMaskRef.current.length !== total) {
-          manualBgMaskRef.current = new Int8Array(total);
-        }
-        drawStrokeOnMask(
-          manualBgMaskRef.current,
-          w,
-          h,
-          points,
-          sizePx,
-          tool === 'erase_bg' ? -1 : 1
-        );
-        const base = cleanedBaseUrl ?? source.dataUrl;
-        const cutoutRef = aiCutoutUrl ?? resultUrl ?? source.dataUrl;
-        const out = await composeCutoutWithBrushAndFeather(
-          base,
-          cutoutRef,
-          manualBgMaskRef.current,
-          feather
-        );
-        if (seq !== refineSeqRef.current) return;
-        setResultUrl(out.dataUrl);
-        setResultWidth(out.width);
-        setResultHeight(out.height);
-        setCompletedMode((prev) => prev ?? 'remove_bg');
-        setStage('done');
-        return;
-      }
-
-      if (tool === 'mark_watermark') {
-        const seq = ++refineSeqRef.current;
-        pushUndoSnapshot();
-        if (!manualWmMaskRef.current || manualWmMaskRef.current.length !== total) {
-          manualWmMaskRef.current = new Uint8Array(total);
-        }
-        drawStrokeOnMask(manualWmMaskRef.current, w, h, points, sizePx, 1);
-        setStage('removing_watermark');
-        setProgressInfo({ label: 'Membersihkan area watermark...', percent: null });
-        const wmOut = await removeWatermarksFromImage(
-          cleanedBaseUrl ?? source.dataUrl,
-          [],
-          manualWmMaskRef.current
-        );
-        if (seq !== refineSeqRef.current) return;
-        manualWmMaskRef.current = null;
-        setCleanedBaseUrl(wmOut.dataUrl);
-
-        if (completedMode === 'both' && aiCutoutUrl) {
-          const composed = await composeCutoutWithBrushAndFeather(
-            wmOut.dataUrl,
-            aiCutoutUrl,
+      try {
+        if (tool === 'erase_bg' || tool === 'restore_fg') {
+          operationSeq = ++refineSeqRef.current;
+          pushUndoSnapshot();
+          if (!manualBgMaskRef.current || manualBgMaskRef.current.length !== total) {
+            manualBgMaskRef.current = new Int8Array(total);
+          }
+          drawStrokeOnMask(
+            manualBgMaskRef.current,
+            w,
+            h,
+            points,
+            sizePx,
+            tool === 'erase_bg' ? -1 : 1
+          );
+          const base = cleanedBaseUrl ?? source.dataUrl;
+          const cutoutRef = aiCutoutUrl ?? resultUrl ?? source.dataUrl;
+          const out = await composeCutoutWithBrushAndFeather(
+            base,
+            cutoutRef,
             manualBgMaskRef.current,
             feather
           );
-          if (seq !== refineSeqRef.current) return;
-          setResultUrl(composed.dataUrl);
-          setResultWidth(composed.width);
-          setResultHeight(composed.height);
-        } else {
-          setResultUrl(wmOut.dataUrl);
-          setResultWidth(wmOut.width);
-          setResultHeight(wmOut.height);
-          setCompletedMode('remove_watermark');
+          if (operationSeq !== refineSeqRef.current) return;
+          setResultUrl(out.dataUrl);
+          setResultWidth(out.width);
+          setResultHeight(out.height);
+          setCompletedMode((prev) => prev ?? 'remove_bg');
+          setStage('done');
+          return;
         }
+
+        if (tool === 'mark_watermark') {
+          operationSeq = ++refineSeqRef.current;
+          pushUndoSnapshot();
+          if (!manualWmMaskRef.current || manualWmMaskRef.current.length !== total) {
+            manualWmMaskRef.current = new Uint8Array(total);
+          }
+          drawStrokeOnMask(manualWmMaskRef.current, w, h, points, sizePx, 1);
+          setStage('removing_watermark');
+          setProgressInfo({ label: 'Membersihkan area watermark...', percent: null });
+          const wmOut = await removeWatermarksFromImage(
+            cleanedBaseUrl ?? source.dataUrl,
+            [],
+            manualWmMaskRef.current
+          );
+          if (operationSeq !== refineSeqRef.current) return;
+          manualWmMaskRef.current = null;
+          setCleanedBaseUrl(wmOut.dataUrl);
+
+          if (completedMode === 'both' && aiCutoutUrl) {
+            const composed = await composeCutoutWithBrushAndFeather(
+              wmOut.dataUrl,
+              aiCutoutUrl,
+              manualBgMaskRef.current,
+              feather
+            );
+            if (operationSeq !== refineSeqRef.current) return;
+            setResultUrl(composed.dataUrl);
+            setResultWidth(composed.width);
+            setResultHeight(composed.height);
+          } else {
+            setResultUrl(wmOut.dataUrl);
+            setResultWidth(wmOut.width);
+            setResultHeight(wmOut.height);
+            setCompletedMode('remove_watermark');
+          }
+          setProgressInfo(null);
+          setStage('done');
+          showToast('Area watermark berhasil dibersihkan.');
+        }
+      } catch (err) {
+        if (operationSeq !== refineSeqRef.current) return;
+        const message = err instanceof Error ? err.message : 'Gagal memproses kuas.';
         setProgressInfo(null);
-        setStage('done');
-        showToast('Area watermark berhasil dibersihkan.');
+        setErrorMsg(message);
+        setStage('error');
       }
     },
     [aiCutoutUrl, cleanedBaseUrl, completedMode, feather, pushUndoSnapshot, resultUrl, showToast, source]

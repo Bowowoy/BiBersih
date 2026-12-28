@@ -16,23 +16,23 @@ const MAX_BASE64_LENGTH = 3 * 1024 * 1024; // ~2.2 MB raw (client sends 512px JP
 // Simple in-memory sliding-window rate limiter to protect AI API quota
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 20;
+const RATE_MAX_BUCKETS = 500;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function checkRateLimit(req: express.Request): boolean {
-  const forwarded = req.headers['x-forwarded-for'];
-  const ip =
-    (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : req.socket.remoteAddress) ||
-    'unknown';
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
   const bucket = rateBuckets.get(ip);
 
   if (!bucket || now > bucket.resetAt) {
-    rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    if (rateBuckets.size > 500) {
-      for (const [k, v] of rateBuckets.entries()) {
-        if (now > v.resetAt) rateBuckets.delete(k);
+    if (!bucket) {
+      for (const [key, value] of rateBuckets.entries()) {
+        if (now > value.resetAt) rateBuckets.delete(key);
       }
+      if (rateBuckets.size >= RATE_MAX_BUCKETS) return false;
     }
+
+    rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
     return true;
   }
 
@@ -165,6 +165,23 @@ async function createServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    next();
+  });
+
+  app.use((req, res, next) => {
+    if (req.get('Origin') !== 'https://localhost') {
+      next();
+      return;
+    }
+
+    res.setHeader('Access-Control-Allow-Origin', 'https://localhost');
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.status(204).end();
+      return;
+    }
     next();
   });
 
