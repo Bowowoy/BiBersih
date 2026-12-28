@@ -60,6 +60,7 @@ Salin `.env.example` menjadi `.env`, lalu sesuaikan nilai yang diperlukan.
 | `GEMINI_API_KEY` | Untuk deteksi otomatis | Kunci API Gemini untuk endpoint deteksi watermark |
 | `APP_URL` | Opsional | URL hosting aplikasi untuk integrasi AI Studio atau callback |
 | `PORT` | Opsional | Port server, default `3000` |
+| `VITE_API_BASE_URL` | Untuk APK native | URL publik server API BiBersih yang dipakai untuk deteksi watermark otomatis |
 | `VITE_ADSENSE_CLIENT_ID` | Opsional | Client ID Google AdSense pada versi web |
 | `VITE_ADSENSE_SLOT_FOOTER` | Opsional | Slot AdSense untuk banner footer |
 
@@ -78,6 +79,32 @@ Server Express menyajikan `dist/` di mode produksi dan tersedia di `http://local
 PORT=8080 npm start
 ```
 
+## APK Android
+
+APK Android tanpa tanda tangan tidak dapat dipasang. Untuk sideload tanpa membuat atau menyimpan keystore pribadi, gunakan build debug; Gradle menandatangani APK otomatis dengan debug key lokal:
+
+```bash
+npm install
+npm run android:add # jalankan sekali untuk membuat folder android/
+npm run android:sideload
+```
+
+Persyaratan build Android: Node.js 24+, JDK 21+, dan Android SDK (disarankan melalui Android Studio). APK siap dipindahkan ke perangkat tersedia di `android/app/build/outputs/apk/debug/app-debug.apk`. Di Android, izinkan instalasi dari sumber tempat APK dibuka jika diminta. Build berikutnya dapat dijalankan lagi dengan `npm run android:sideload`.
+
+APK release harus ditandatangani dengan keystore milik distributor. Simpan file keystore di luar repository dan set environment variable berikut sebelum build; jangan commit keystore maupun rahasianya:
+
+```bash
+export ANDROID_KEYSTORE_PATH="/path/aman/bibersih-release.jks"
+export ANDROID_KEYSTORE_PASSWORD="..."
+export ANDROID_KEY_ALIAS="..."
+export ANDROID_KEY_PASSWORD="..."
+npm run android:release
+```
+
+APK release ada di `android/app/build/outputs/apk/release/app-release.apk`. Build release akan gagal dengan pesan yang jelas jika signing belum disetel. Jaga backup keystore: pembaruan aplikasi yang sudah didistribusikan perlu ditandatangani dengan kunci yang sama.
+
+Fitur hapus latar tetap diproses di perangkat. Deteksi watermark otomatis memerlukan server API terpisah; set `VITE_API_BASE_URL` ke URL publik server saat build APK, dan konfigurasi `GEMINI_API_KEY` di server tersebut. Server mengizinkan origin native Android Capacitor `https://localhost`. Jika base URL belum diisi, aplikasi memberi tahu bahwa deteksi otomatis tidak tersedia dan kuas manual tetap bisa digunakan.
+
 ## Skrip Package
 
 | Perintah | Keterangan |
@@ -88,6 +115,11 @@ PORT=8080 npm start
 | `npm run preview` | Menjalankan preview Vite |
 | `npm run lint` | Memeriksa tipe TypeScript |
 | `npm run clean` | Menghapus `dist/` dan `server.js` |
+| `npm run android:add` | Membuat proyek Android Capacitor (sekali saja) |
+| `npm run android:sync` | Build web dan sinkronkan aset/plugin Android |
+| `npm run android:debug` | Membuat APK debug bertanda tangan debug otomatis |
+| `npm run android:sideload` | Alias untuk membuat APK debug yang siap dipasang tanpa keystore pribadi |
+| `npm run android:release` | Membuat APK release yang signed dengan variabel environment signing |
 
 ## Endpoint API
 
