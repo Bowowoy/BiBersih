@@ -1,0 +1,6 @@
+{
+  "name": "BiBersih",
+  "description": "Aplikasi web PWA ringan untuk menghapus latar belakang foto, menghapus watermark otomatis dengan AI, dan mengunduh hasil resolusi tinggi di Android dan iOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
